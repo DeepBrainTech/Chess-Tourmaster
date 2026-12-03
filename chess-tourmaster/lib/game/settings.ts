@@ -2,6 +2,7 @@ export const MAX_MOVE_VOLUME = 10;
 
 export type GameSettings = {
   sound: boolean;
+  music: boolean;
   showNextMoves: boolean;
   showTimer: boolean;
   volume: number;
@@ -9,6 +10,7 @@ export type GameSettings = {
 
 const defaultSettings: GameSettings = {
   sound: true,
+  music: true,
   showNextMoves: true,
   showTimer: true,
   volume: 6,
@@ -23,6 +25,7 @@ export function loadGameSettings(): GameSettings {
     if (!saved) return defaultSettings;
     return {
       sound: typeof saved.sound === 'boolean' ? saved.sound : defaultSettings.sound,
+      music: typeof saved.music === 'boolean' ? saved.music : defaultSettings.music,
       showNextMoves: typeof saved.showNextMoves === 'boolean' ? saved.showNextMoves : defaultSettings.showNextMoves,
       showTimer: typeof saved.showTimer === 'boolean' ? saved.showTimer : defaultSettings.showTimer,
       volume: typeof saved.volume === 'number' && Number.isInteger(saved.volume)

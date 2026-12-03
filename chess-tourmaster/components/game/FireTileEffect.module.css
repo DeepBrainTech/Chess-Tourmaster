@@ -8,7 +8,6 @@
 .fill, .ash { position: absolute; inset: 0; }
 
 .fill {
-  transform: translateY(calc((1 - var(--fire-progress)) * 100%));
   background:
     radial-gradient(ellipse at 24% 0%, #fff2ae 0%, transparent 33%),
     radial-gradient(ellipse at 77% 0%, #fff2ae 0%, transparent 30%),
@@ -16,6 +15,17 @@
   box-shadow: inset 0 max(2px, calc(5 * var(--u))) #ffffff80,
     inset 0 calc(-8 * var(--u)) #0b10304f;
 }
+
+@keyframes heat {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.effect[data-fire-stage='heating'] .fill {
+  animation: heat var(--fire-duration) linear both;
+}
+
+.effect[data-fire-paused='true'] .fill { animation-play-state: paused; }
 
 .ash {
   opacity: 0;
@@ -37,6 +47,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .effect[data-fire-stage='heating'][data-fire-paused='false'] .fill { transition: transform 100ms linear; }
   .effect[data-fire-stage='charred'] .ash { transition: opacity 210ms ease-out 60ms; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .effect[data-fire-stage='heating'] .fill { animation-timing-function: steps(3, end); }
 }

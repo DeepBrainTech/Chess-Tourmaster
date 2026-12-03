@@ -14,6 +14,7 @@ type Props = {
 
 const switches = [
   { key: 'sound', label: 'Sound', icon: 'sound', width: 56.6296, height: 55.97 },
+  { key: 'music', label: 'Music', icon: 'music', width: 54.5704, height: 416.167 },
   { key: 'showNextMoves', label: 'Show Next Moves', icon: 'next-moves', width: 58.2483, height: 60.91 },
   { key: 'showTimer', label: 'Show Timer', icon: 'timer', width: 50.3054, height: 63.56 },
 ] as const;
@@ -44,7 +45,9 @@ export default function SettingsDialog({ settings, onSave, onClose, onRules }: P
       <div className={styles.options}>
         {switches.map(({ key, label, icon, width, height }) => <label className={`${styles.option} ${styles.switchRow}`} key={key}>
           <span className={styles.label}>
-            <span className={styles.optionIcon}><GameIcon directory="settings" name={icon} width={width} height={height} /></span>
+            <span className={key === 'music' ? `${styles.optionIcon} ${styles.musicIcon}` : styles.optionIcon}>
+              <GameIcon directory="settings" name={icon} width={width} height={height} />
+            </span>
             {label}
           </span>
           <input className="sr-only" type="checkbox" role="switch" {...{ switch: '' }} checked={draft[key]}

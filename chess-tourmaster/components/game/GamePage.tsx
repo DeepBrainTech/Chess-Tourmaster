@@ -10,7 +10,7 @@ import {
   isKingAccessExhausted,
 } from '@/lib/game/gameReducer';
 import { getFixedLevelConfig, MAX_LEVELS } from '@/lib/game/levelCatalog';
-import { FIRE_LIMIT_MS, getMathStarTargets } from '@/lib/game/rules';
+import { getMathStarTargets } from '@/lib/game/rules';
 import { loadGameSettings, saveGameSettings, MAX_MOVE_VOLUME } from '@/lib/game/settings';
 import {
   initSound,
@@ -18,8 +18,8 @@ import {
   playMove,
   playVictory,
   playBurn,
-  speak,
-  cancelSpeak,
+  playCountdown,
+  stopCountdown,
 } from '@/lib/sound';
 import Board from './Board';
 import MainModal from './MainModal';
@@ -35,6 +35,7 @@ import { getPortalApiBase, getPortalUrl } from '@/lib/apiBase';
 import { gameFetch } from '@/lib/portal-session';
 import { GameSessionClient, GameServiceError } from '@/lib/game/sessionClient';
 import { useGameClock } from '@/hooks/useGameClock';
+import { useBackgroundMusic } from '@/hooks/useBackgroundMusic';
 import { useGameInventory } from '@/hooks/useGameInventory';
 import type { Assets } from '@/lib/portal-client';
 
@@ -87,13 +88,14 @@ export default function GamePage({ accountId, username, initialPortalAssets, por
   const victoryVolume = useRef(moveVolume);
   useLayoutEffect(() => { setSoundEnabled(settings.sound); }, [settings.sound]);
   const [homeOverlay, setHomeOverlay] = useState(false);
+  const isHomeView = modalType === 'mode' || homeOverlay;
+  useBackgroundMusic(modalType === 'leaderboard' ? null : isHomeView ? 'home' : state.gameMode, settings.music, moveVolume);
   const [mapHelpMode, setMapHelpMode] = useState<GameMode>();
   const [initialMapMode, setInitialMapMode] = useState<GameMode>();
   const [modeProgress, setModeProgress] = useState<Partial<Record<GameMode, ModeProgress>>>({});
   const [winData, setWinData] = useState<WinData | null>(null);
   const [classicBestTimes, setClassicBestTimes] = useState<Record<number, number>>({});
   const [burned, setBurned] = useState(false);
-  const [fireFrame, setFireFrame] = useState<{ position: string; remainingMs: number } | null>(null);
   const leaderboardButton = useRef<HTMLButtonElement>(null);
   const [localHintCount, setLocalHintCount] = useState(0);
   const [localUndoCount, setLocalUndoCount] = useState(0);
@@ -113,7 +115,7 @@ export default function GamePage({ accountId, username, initialPortalAssets, por
   const [saveFailed, setSaveFailed] = useState(false);
   const gameBusy = modalType !== 'none' || hintLoading || undoLoading || starting || hidden;
   const paused = gameBusy || shopOpen;
-  const lastSpokenSecondRef = useRef<number>(4);
+  const lastCountdown = useRef<{ position: string; second: number } | null>(null);
   const wonByCaptureRef = useRef(false);
   const portalBase = getPortalApiBase();
   const updateInventoryCounts = useCallback((counts: { hint_count: number; undo_count: number }) => {
@@ -268,22 +270,17 @@ export default function GamePage({ accountId, username, initialPortalAssets, por
   useGameClock(state.gameStartTime, state.isPlaying && !paused, position, onFire,
     (seconds, remaining) => {
       if (seconds !== state.gameTimeSeconds) dispatch({ type: 'SET_GAME_TIME', payload: seconds });
-      if (onFire && state.isPlaying) {
-        setFireFrame(frame => frame?.position === position && frame.remainingMs === remaining
-          ? frame : { position, remainingMs: remaining });
-      } else if (!onFire) {
-        setFireFrame(null);
-      }
-      if (!state.isPlaying || paused) { cancelSpeak(); return; }
+      if (!state.isPlaying || paused) { stopCountdown(); return; }
       if (!onFire) {
-        if (lastSpokenSecondRef.current !== 4) cancelSpeak();
-        lastSpokenSecondRef.current = 4;
+        if (lastCountdown.current) stopCountdown();
+        lastCountdown.current = null;
         return;
       }
       const countdown = Math.ceil(remaining / 1000);
-      if (countdown >= 1 && countdown <= 3 && countdown !== lastSpokenSecondRef.current) {
-        lastSpokenSecondRef.current = countdown;
-        speak(String(countdown));
+      if ((countdown === 1 || countdown === 2 || countdown === 3)
+        && (position !== lastCountdown.current?.position || countdown !== lastCountdown.current.second)) {
+        lastCountdown.current = { position, second: countdown };
+        playCountdown(countdown);
       }
       if (remaining <= 0) {
         playBurn();
@@ -433,9 +430,8 @@ export default function GamePage({ accountId, username, initialPortalAssets, por
           dispatch({ type: 'SET_MODE', payload: mode });
         }
         wonByCaptureRef.current = false;
-        lastSpokenSecondRef.current = 4;
+        lastCountdown.current = null;
         setBurned(false);
-        setFireFrame(null);
         dispatch({ type: 'SET_SAVED_CONFIG', payload: config });
         dispatch({ type: 'START_LEVEL', payload: config });
         setHintTarget(null);
@@ -565,9 +561,7 @@ export default function GamePage({ accountId, username, initialPortalAssets, por
     }} />;
   }
 
-  const isHomeView = modalType === 'mode' || homeOverlay;
-  const fireRemaining = fireFrame?.position === position ? fireFrame.remainingMs : FIRE_LIMIT_MS;
-  const fire = onFire ? { progress: burned ? 1 : 1 - fireRemaining / FIRE_LIMIT_MS, charred: burned, paused } : undefined;
+  const fire = onFire ? { charred: burned, paused } : undefined;
   const tour = state.gameMode === 'math_tour' ? {
     mode: state.gameMode, score: state.currentScore, requiredScore: state.requiredScore, history: state.history,
   } : { mode: state.gameMode };

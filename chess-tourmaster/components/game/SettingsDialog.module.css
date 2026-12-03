@@ -45,6 +45,17 @@
   block-size: calc(72.5 * var(--u));
 }
 
+.musicIcon { position: relative; }
+
+/* The Figma SVG export stretches the note vertically. Restore its frame proportions. */
+.musicIcon img {
+  position: absolute;
+  inset-block-start: calc(5.09 * var(--u));
+  inset-inline-start: calc(8.49 * var(--u));
+  transform: scaleY(.13876);
+  transform-origin: top;
+}
+
 .switchRow { cursor: pointer; }
 
 .switchArtwork {
