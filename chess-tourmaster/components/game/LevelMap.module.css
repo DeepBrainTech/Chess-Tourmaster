@@ -65,6 +65,18 @@ button.raised:hover:not(:disabled),
   padding-top: calc(32 * var(--u));
 }
 
+@media (width > 640px) {
+  /* The track turns at the right edge and runs back to the left. */
+  .levels li:nth-child(n+8):nth-child(-n+14) { grid-row: 2; }
+  .levels li:nth-child(8) { grid-column: 7; }
+  .levels li:nth-child(9) { grid-column: 6; }
+  .levels li:nth-child(10) { grid-column: 5; }
+  .levels li:nth-child(11) { grid-column: 4; }
+  .levels li:nth-child(12) { grid-column: 3; }
+  .levels li:nth-child(13) { grid-column: 2; }
+  .levels li:nth-child(14) { grid-column: 1; }
+}
+
 .level {
   display: flex;
   flex-direction: column;
