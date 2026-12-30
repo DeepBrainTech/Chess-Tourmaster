@@ -53,13 +53,13 @@ test('PostgreSQL: Prisma delivery is atomic and idempotent, while Hint/Undo cons
     const receipt = verifyInventoryReceipt(sign(), 42);
     await Promise.all(Array.from({ length: 8 }, () => applyInventoryReceipt(receipt, 'test')));
     let balance = await local.ensureUserHint(42, 'test');
-    assert.equal(balance.hint_count, 4); assert.equal(balance.undo_count, 3);
+    assert.equal(balance.hint_count, 6); assert.equal(balance.undo_count, 4);
     assert.equal((await prisma.$queryRawUnsafe('SELECT * FROM inventory_deliveries')).length, 1);
     await assert.rejects(applyInventoryReceipt({ ...receipt, grants: { chess_tourmaster_hint: 10 } }, 'test'), /mismatch/);
     const hints = await Promise.all(Array.from({ length: 12 }, () => local.consumeHintCount(42, 'test')));
-    assert.equal(hints.filter(result => result.success).length, 4);
+    assert.equal(hints.filter(result => result.success).length, 6);
     const undos = await Promise.all(Array.from({ length: 12 }, () => local.consumeUndoCount(42, 'test')));
-    assert.equal(undos.filter(result => result.success).length, 3);
+    assert.equal(undos.filter(result => result.success).length, 4);
     balance = await local.ensureUserHint(42, 'test');
     assert.equal(balance.hint_count, 0); assert.equal(balance.undo_count, 0);
     await applyInventoryReceipt(receipt, 'test');

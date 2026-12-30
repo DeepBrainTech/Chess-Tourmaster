@@ -11,7 +11,7 @@ function fixture(t, count) {
   t.after(() => { process.env = previous; });
   const rows = Array.from({ length: count }, (_, i) => ({
     attempt_id: String(i), portal_user_id: 42, game_mode: 'classic', clears: 10, three_stars: 5,
-    new_clear: true, new_three_stars: true, next_attempt_at: new Date(now),
+    new_clear: false, new_three_stars: true, next_attempt_at: new Date(now),
   }));
   const matches = (row, where) => row.attempt_id === where.attempt_id &&
     (where.next_attempt_at.lte ? row.next_attempt_at <= where.next_attempt_at.lte
@@ -68,6 +68,46 @@ test('two workers racing for the same event send only once', async t => {
   await Promise.all([worker()(), worker()()]);
   assert.equal(send.mock.callCount(), 1);
   assert.equal(rows.length, 0);
+});
+
+test('achievement worker never calls the reward endpoint on a first clear', async t => {
+  const { rows, worker } = fixture(t, 1);
+  rows[0].new_clear = true;
+  const send = t.mock.method(globalThis, 'fetch', async () => ok());
+  await worker()();
+  assert.equal(rows.length, 0);
+  assert.equal(send.mock.callCount(), 1);
+  assert.match(send.mock.calls[0].arguments[0], /achievements\/events$/);
+});
+
+test('failed first-clear payment stays pending independently until a matching receipt', async t => {
+  fixture(t, 0);
+  const row = { portal_user_id: 42, mode: 'classic', level_id: 9, attempts: 1 };
+  let due = true;
+  let removed = false;
+  const prisma = {
+    $queryRaw: async () => {
+      if (!due) return [];
+      due = false;
+      return [row];
+    },
+    pendingLevelReward: { deleteMany: async ({ where }) => {
+      assert.deepEqual(where, { portalUserId: 42, mode: 'classic', levelId: 9, attempts: 1 });
+      removed = true;
+    } },
+  };
+  const deliver = createLoader({ '@/lib/prisma': { prisma } })('lib/game/levelRewards.ts').deliverLevelRewards;
+  const send = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  await deliver();
+  assert.equal(removed, false);
+  for (const mode of ['math_tour', 'classic']) {
+    due = true;
+    send.mock.mockImplementation(async () => Response.json({ success: true, data: {
+      game_key: 'chess-tourmaster', mode, level: 9, rewards: { coins: 200 },
+    } }));
+    await deliver();
+    assert.equal(removed, mode === 'classic');
+  }
 });
 
 test('unknown error text and invalid acknowledgements never discard the event', async t => {

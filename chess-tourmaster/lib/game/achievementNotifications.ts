@@ -30,6 +30,7 @@ export async function queueAchievementProgress(
       clears: levels.length,
       three_stars: levels.filter(level => level.best_stars === 3).length,
       new_clear: newClear,
+      reward_queued: true,
       new_three_stars: newThreeStars,
     },
   });

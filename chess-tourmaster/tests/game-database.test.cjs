@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const jwt = require('jsonwebtoken');
 const { createLoader } = require('./helpers/load-ts.cjs');
-const { backfillLevelBests } = require('../prisma/backfill-level-bests.cjs');
+const { backfillLevelBests, backfillPendingRewards } = require('../prisma/backfill-level-bests.cjs');
 
 test('PostgreSQL: replay, account isolation, concurrent first clears, hint retries and achievement delivery', {
   skip: process.env.TOURMASTER_GAME_DB_TEST !== '1', timeout: 60000,
@@ -23,7 +23,7 @@ test('PostgreSQL: replay, account isolation, concurrent first clears, hint retri
   try {
     await admin.$executeRawUnsafe(`CREATE SCHEMA ${schema}`);
     // Exercise the actual migration, then create the existing application's baseline tables.
-    for (const name of ['20261109_verified_game_attempts', '20261124_achievement_notifications']) {
+    for (const name of ['20261109_verified_game_attempts', '20261124_achievement_notifications', '20261229_pending_level_rewards']) {
       const migration = fs.readFileSync(path.join(__dirname, '../prisma/migrations', name, 'migration.sql'), 'utf8');
       for (const statement of migration.split(';').filter(s => s.trim())) await prisma.$executeRawUnsafe(statement);
     }
@@ -36,7 +36,7 @@ test('PostgreSQL: replay, account isolation, concurrent first clears, hint retri
     await assert.rejects(startAttempt(user, 100, 'classic'), /LEVEL_LOCKED/);
     const attempt = await startAttempt(user, 1, 'classic');
     const hints = await Promise.all(Array.from({ length: 8 }, () => useAttemptHint(user, attempt.attempt_id, [])));
-    assert.ok(hints.every(h => h.hint_count === 0));
+    assert.ok(hints.every(h => h.hint_count === 2));
     assert.equal(await prisma.attemptHint.count(), 1);
     await assert.rejects(useAttemptHint({ ...user, user_id: 43 }, attempt.attempt_id, []), /INVALID_ATTEMPT/);
     await assert.rejects(finishAttempt(user, attempt.attempt_id, []), /INVALID_SOLUTION/);
@@ -52,12 +52,12 @@ test('PostgreSQL: replay, account isolation, concurrent first clears, hint retri
     assert.equal(bests[0].clear_count, 2, 'separate clears are counted once even with retries');
     assert.equal(await prisma.levelRecord.count(), 0, 'successful attempts no longer append legacy records');
     let stock = await prisma.userHint.findUniqueOrThrow({ where: { portal_user_id: user.user_id } });
-    assert.equal(stock.hint_count, 1, 'first clear reward is issued once across separate concurrent attempts');
+    assert.equal(stock.hint_count, 2, 'concurrent clears do not refund the spent hint');
     assert.equal(stock.undo_count, 2);
     const retry = await finishAttempt(user, attempt.attempt_id, solution);
-    assert.equal(retry.hint_count, 1);
+    assert.equal(retry.hint_count, 2);
     await transitionAttempt(user, attempt.attempt_id, 'pause');
-    assert.equal((await finishAttempt(user, attempt.attempt_id, solution)).hint_count, 1);
+    assert.equal((await finishAttempt(user, attempt.attempt_id, solution)).hint_count, 2);
     await assert.rejects(transitionAttempt(user, attempt.attempt_id, 'resume'), /GAME_FINISHED/);
 
     const next = await startAttempt(user, 2, 'classic');
@@ -73,8 +73,15 @@ test('PostgreSQL: replay, account isolation, concurrent first clears, hint retri
     assert.ok(saved.resumed_at instanceof Date);
     await assert.rejects(startAttempt(user, 3, 'classic'), /LEVEL_LOCKED/);
     stock = await prisma.userHint.findUniqueOrThrow({ where: { portal_user_id: user.user_id } });
-    assert.equal(stock.hint_count, 1);
+    assert.equal(stock.hint_count, 2);
 
+    const { deliverLevelRewards } = load('lib/game/levelRewards.ts');
+    assert.equal(await prisma.pendingLevelReward.count(), 1);
+    // Simulate upgrading an old pending clear and running the deployment script twice.
+    await prisma.pendingLevelReward.deleteMany();
+    await prisma.achievementNotification.updateMany({ data: { reward_queued: false } });
+    assert.equal(await backfillPendingRewards(prisma), 1);
+    assert.equal(await backfillPendingRewards(prisma), 0);
     const pending = await prisma.achievementNotification.findMany();
     assert.equal(pending.length, 1, 'concurrent attempts advance each achievement counter at most once');
     assert.equal(pending[0].clears, 1);
@@ -104,12 +111,40 @@ test('PostgreSQL: replay, account isolation, concurrent first clears, hint retri
     await deliverAchievementNotifications(user.user_id);
     assert.equal(send.mock.callCount(), 1, 'failed deliveries wait until the next retry is due');
 
+    for (const [index, delay] of [30, 60, 120, 300, 900, 900].entries()) {
+      await prisma.pendingLevelReward.updateMany({ data: { retryAt: new Date(0) } });
+      await Promise.all([deliverLevelRewards(), deliverLevelRewards(user.user_id)]);
+      const [row] = await prisma.$queryRaw`SELECT attempts, EXTRACT(EPOCH FROM retry_at - NOW())::float AS seconds
+        FROM pending_level_rewards`;
+      assert.equal(row.attempts, index + 1);
+      assert.ok(row.seconds > delay - 5 && row.seconds <= delay);
+      await deliverLevelRewards();
+      assert.equal(send.mock.callCount(), index + 2);
+    }
+    await prisma.pendingLevelReward.updateMany({ data: { retryAt: new Date(0) } });
+    send.mock.resetCalls();
+
     // Advance both the persisted delivery deadline and the worker cooldown.
     const retryTime = Date.now() + 61000;
     const clock = t.mock.method(Date, 'now', () => retryTime);
-    send.mock.mockImplementation(async () => Response.json({
-      success: true, data: { game_key: 'chess-tourmaster', accepted: [] },
-    }));
+    const payments = [];
+    send.mock.mockImplementation(async (url, options) => {
+      if (url.endsWith('/level-rewards/claim')) {
+        const reward = jwt.verify(options.headers.Authorization.slice(7), secret, {
+          audience: 'chess-tourmaster-level-reward', issuer: 'chess-tourmaster-game',
+        });
+        assert.equal(reward.purpose, 'first-clear-reward');
+        payments.push([reward.user_id, reward.mode, reward.level]);
+        return Response.json({ success: true, data: {
+          game_key: 'chess-tourmaster', mode: reward.mode, level: reward.level, rewards: { coins: 200 },
+        } });
+      }
+      return Response.json({ success: true, data: { game_key: 'chess-tourmaster', accepted: [] } });
+    });
+    await Promise.all([deliverLevelRewards(), deliverLevelRewards(user.user_id)]);
+    assert.equal(await prisma.pendingLevelReward.count(), 0);
+    assert.equal(await prisma.achievementNotification.count(), 1);
+    assert.equal(await backfillPendingRewards(prisma), 0);
     await deliverAchievementNotifications();
     clock.mock.restore();
     assert.equal(send.mock.callCount(), 2);
@@ -171,6 +206,7 @@ test('PostgreSQL: replay, account isolation, concurrent first clears, hint retri
       assert.equal((await readStats('&level=9')).records[0].id, ninth.attempt_id);
 
       const previousCalls = send.mock.callCount();
+      await deliverLevelRewards(player.user_id);
       await deliverAchievementNotifications(player.user_id);
       const tenth = await startAttempt(player, 10, 'classic');
       await transitionAttempt(player, tenth.attempt_id, 'pause');
@@ -181,7 +217,10 @@ test('PostgreSQL: replay, account isolation, concurrent first clears, hint retri
       await deliverAchievementNotifications(player.user_id);
       await deliverAchievementNotifications(player.user_id);
 
-      const events = send.mock.calls.slice(previousCalls).map(({ arguments: [, options] }) => {
+      await deliverLevelRewards(player.user_id);
+      assert.deepEqual(payments, [['42', 'classic', 1], ['44', 'classic', 9], ['44', 'classic', 10]]);
+      const events = send.mock.calls.slice(previousCalls)
+        .filter(call => call.arguments[0].endsWith('/achievements/events')).map(({ arguments: [, options] }) => {
         const event = jwt.verify(options.headers.Authorization.slice(7), secret, {
           audience: 'chess-tourmaster-achievements', issuer: 'chess-tourmaster-game',
         });

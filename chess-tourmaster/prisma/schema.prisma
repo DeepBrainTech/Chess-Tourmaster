@@ -102,7 +102,20 @@ model GameAttempt {
   @@map("game_attempts")
 }
 
+model PendingLevelReward {
+  portalUserId Int      @map("portal_user_id")
+  mode         String
+  levelId      Int      @map("level_id")
+  attempts     Int      @default(0)
+  retryAt      DateTime @default(now()) @map("retry_at") @db.Timestamptz(6)
+
+  @@id([portalUserId, mode, levelId])
+  @@index([retryAt])
+  @@map("pending_level_rewards")
+}
+
 model AchievementNotification {
+  reward_queued   Boolean  @default(false)
   attempt_id      String      @id @db.Uuid
   portal_user_id  Int
   game_mode       String

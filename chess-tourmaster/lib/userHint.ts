@@ -7,8 +7,8 @@ export async function ensureUserHint(portalUserId: number, username: string) {
     create: {
       portal_user_id: portalUserId,
       username,
-      hint_count: 1,
-      undo_count: 1,
+      hint_count: 3,
+      undo_count: 2,
     },
     select: { hint_count: true, undo_count: true },
   });

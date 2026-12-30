@@ -106,6 +106,11 @@ export async function finishAttempt(user: Identity, id: unknown, moves: unknown)
         update: { ...bests, clear_count: { increment: 1 } },
       });
       const newClear = !completed;
+      if (newClear) {
+        await tx.pendingLevelReward.create({
+          data: { portalUserId: user.user_id, mode, levelId: attempt.level },
+        });
+      }
       const newThreeStars = stars === 3 && completed?.best_stars !== 3;
       if (newClear || newThreeStars) {
         await queueAchievementProgress(tx, attempt.id, user.user_id, mode, newClear, newThreeStars);
@@ -114,9 +119,6 @@ export async function finishAttempt(user: Identity, id: unknown, moves: unknown)
       await tx.modeProgress.upsert({ where: { portal_user_id_game_mode: { portal_user_id: user.user_id, game_mode: mode } },
         create: { portal_user_id: user.user_id, username: user.username, game_mode: mode, max_unlocked_level: next },
         update: { username: user.username, max_unlocked_level: next } });
-      if (!completed) await tx.userHint.update({ where: { portal_user_id: user.user_id }, data: {
-        hint_count: { increment: 1 }, undo_count: { increment: 1 },
-      } });
       await tx.gameAttempt.update({ where: { id: attempt.id }, data: {
         finished_at: now, resumed_at: null, active_ms: activeMs, stars, moves_count: moves, summarized: true,
       } });

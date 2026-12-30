@@ -10,7 +10,7 @@ function fixture() {
   let attempt = { id, portal_user_id: 42, game_mode: 'classic', level: 1, level_version: 2,
     started_at: new Date(Date.now() - 100000), resumed_at: null, active_ms: 100000, finished_at: null, stars: null };
   let progress = { max_unlocked_level: 1 };
-  const records = [], hints = new Map(), events = [], pending = [];
+  const records = [], hints = new Map(), events = [], pending = [], rewards = [];
   const tx = {
     userHint: {
       upsert: async () => balance,
@@ -39,13 +39,14 @@ function fixture() {
       },
       findMany: async () => records,
     },
+    pendingLevelReward: { create: async ({ data }) => { rewards.push(data); } },
     achievementNotification: { create: async ({ data }) => { pending.push(data); } },
     attemptHint: { findUnique: async ({ where }) => hints.get(where.attempt_id_position_key.position_key) ?? null,
       create: async ({ data }) => { hints.set(data.position_key, data); } },
   };
   const prisma = { ...tx, $transaction: async fn => fn(tx) };
   const load = createLoader({ '@/lib/prisma': { prisma } });
-  return { api: load('lib/game/attempts.ts'), load, id, records, hints, events, pending,
+  return { api: load('lib/game/attempts.ts'), load, id, records, hints, events, pending, rewards,
     setAttempt: data => { attempt = { ...attempt, ...data }; }, get balance() { return balance; } };
 }
 
@@ -74,7 +75,7 @@ test('save rejects absent, foreign, expired and outdated attempts and forged or 
   assert.equal(f.balance.hint_count, 3);
 });
 
-test('server derives time, stars, moves and unlocks from its attempt and replay; retry gives no duplicate reward', async () => {
+test('server derives time, stars, moves and unlocks from its attempt and replay; clears and retries leave inventory unchanged', async () => {
   const f = fixture();
   const solution = f.load('lib/game/levelCatalog.ts').getFixedLevelConfig(1, 'classic').solution;
   const saved = await f.api.finishAttempt(user, f.id, solution);
@@ -82,16 +83,16 @@ test('server derives time, stars, moves and unlocks from its attempt and replay;
   assert.equal(saved.time_seconds, 100);
   assert.equal(saved.total_levels, 2);
   assert.equal(f.records[0].best_moves, solution.length);
-  assert.equal(f.balance.hint_count, 4);
-  assert.equal(f.balance.undo_count, 2);
+  assert.deepEqual([saved.hint_count, saved.undo_count], [3, 1]);
   await f.api.transitionAttempt(user, f.id, 'pause');
   assert.deepEqual(await f.api.finishAttempt(user, f.id, solution), saved);
   assert.equal(f.records.length, 1);
+  assert.deepEqual(f.rewards, [{ portalUserId: user.user_id, mode: 'classic', levelId: 1 }]);
   assert.deepEqual(f.pending, [{
     attempt_id: f.id, portal_user_id: user.user_id, game_mode: 'classic',
-    clears: 1, three_stars: 0, new_clear: true, new_three_stars: false,
+    clears: 1, three_stars: 0, new_clear: true, reward_queued: true, new_three_stars: false,
   }]);
-  assert.equal(f.balance.hint_count, 4);
+  assert.deepEqual([f.balance.hint_count, f.balance.undo_count], [3, 1]);
 });
 
 test('hint is tied to a legal position and charged once across retries; impossible search costs nothing', async () => {
