@@ -84,7 +84,7 @@ test('PostgreSQL: replay, account isolation, concurrent first clears, hint retri
 
     const secret = 'isolated-achievement-test-secret';
     const settings = {
-      TOURMASTER_REWARD_SECRET: secret,
+      TOURMASTER_JWT_SECRET: secret,
       TOURMASTER_SESSION_JWT_SECRET: secret,
       TOURMASTER_JWT_ALG: 'HS256',
       PORTAL_INTERNAL_API_URL: 'https://portal.example.test/',
@@ -104,11 +104,15 @@ test('PostgreSQL: replay, account isolation, concurrent first clears, hint retri
     await deliverAchievementNotifications(user.user_id);
     assert.equal(send.mock.callCount(), 1, 'failed deliveries wait until the next retry is due');
 
-    await prisma.achievementNotification.updateMany({ data: { next_attempt_at: new Date(0) } });
+    // Advance both the persisted delivery deadline and the worker cooldown.
+    const retryTime = Date.now() + 61000;
+    const clock = t.mock.method(Date, 'now', () => retryTime);
     send.mock.mockImplementation(async () => Response.json({
       success: true, data: { game_key: 'chess-tourmaster', accepted: [] },
     }));
     await deliverAchievementNotifications();
+    clock.mock.restore();
+    assert.equal(send.mock.callCount(), 2);
     const [url, options] = send.mock.calls[1].arguments;
     assert.equal(url, 'https://portal.example.test/api/games/chess-tourmaster/achievements/events');
     const claims = jwt.verify(options.headers.Authorization.slice(7), secret, {
